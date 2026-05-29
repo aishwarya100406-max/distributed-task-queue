@@ -1,0 +1,42 @@
+# Override configuration for local development
+# This file customizes docker-compose.yml for development
+
+version: '3.8'
+
+services:
+  api:
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      cache_from:
+        - task-queue-api:latest
+
+  worker-high:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      cache_from:
+        - task-queue-api:latest
+
+  worker-default:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      cache_from:
+        - task-queue-api:latest
+
+  worker-low:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      cache_from:
+        - task-queue-api:latest
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      cache_from:
+        - task-queue-frontend:latest
