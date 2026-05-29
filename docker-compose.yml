@@ -1,0 +1,197 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: task-queue-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - task-queue-network
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: task-queue-postgres
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: task_queue
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d task_queue"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - task-queue-network
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: task-queue-api
+    ports:
+      - "8000:8000"
+    environment:
+      FASTAPI_HOST: 0.0.0.0
+      FASTAPI_PORT: 8000
+      FASTAPI_RELOAD: "True"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DATABASE_URL: postgresql://user:password@postgres:5432/task_queue
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: task_queue
+      DATABASE_USER: user
+      DATABASE_PASSWORD: password
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_WORKER_CONCURRENCY: 4
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - task-queue-network
+
+  worker-high:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: task-queue-worker-high
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DATABASE_URL: postgresql://user:password@postgres:5432/task_queue
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: task_queue
+      DATABASE_USER: user
+      DATABASE_PASSWORD: password
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_WORKER_CONCURRENCY: 4
+      WORKER_CONCURRENCY: 4
+      WORKER_PREFETCH_MULTIPLIER: 1
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: celery -A celery_app worker --loglevel=info --concurrency=4 --queues=high_priority,default -n worker-high@%h
+    networks:
+      - task-queue-network
+
+  worker-default:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: task-queue-worker-default
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DATABASE_URL: postgresql://user:password@postgres:5432/task_queue
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: task_queue
+      DATABASE_USER: user
+      DATABASE_PASSWORD: password
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_WORKER_CONCURRENCY: 4
+      WORKER_CONCURRENCY: 4
+      WORKER_PREFETCH_MULTIPLIER: 1
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: celery -A celery_app worker --loglevel=info --concurrency=4 --queues=default -n worker-default@%h
+    networks:
+      - task-queue-network
+
+  worker-low:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: task-queue-worker-low
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DATABASE_URL: postgresql://user:password@postgres:5432/task_queue
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_NAME: task_queue
+      DATABASE_USER: user
+      DATABASE_PASSWORD: password
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      CELERY_WORKER_CONCURRENCY: 4
+      WORKER_CONCURRENCY: 4
+      WORKER_PREFETCH_MULTIPLIER: 1
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: celery -A celery_app worker --loglevel=info --concurrency=4 --queues=low_priority -n worker-low@%h
+    networks:
+      - task-queue-network
+
+  flower:
+    image: mher/flower:2.0
+    container_name: task-queue-flower
+    ports:
+      - "5555:5555"
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+    depends_on:
+      - redis
+    networks:
+      - task-queue-network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: task-queue-frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      VITE_API_URL: http://localhost:8000
+    command: npm run dev
+    networks:
+      - task-queue-network
+
+volumes:
+  redis_data:
+  postgres_data:
+
+networks:
+  task-queue-network:
+    driver: bridge
